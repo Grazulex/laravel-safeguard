@@ -23,10 +23,21 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 class SafeguardCheckCommand extends Command
 {
+    /**
+     * Rank of each --fail-on threshold. A failed finding blocks the run when
+     * the rank of its severity is greater than or equal to the threshold.
+     */
+    private const FAIL_ON_LEVELS = [
+        'warning' => 1,
+        'error' => 2,
+        'critical' => 3,
+    ];
+
     protected $signature = 'safeguard:check
                             {--env= : Specific environment to check rules for}
                             {--format=cli : Output format (cli, json, junit, html, sarif)}
                             {--fail-on-error : Exit with error code if any rule fails}
+                            {--fail-on= : Exit with error code when a finding reaches this severity (warning, error, critical)}
                             {--ci : CI-friendly output (no colors, compact)}
                             {--env-rules : Use environment-specific rules only}
                             {--details : Show detailed information for failed checks}
@@ -42,6 +53,17 @@ class SafeguardCheckCommand extends Command
         $format = $this->option('format');
         $ciMode = $this->option('ci');
         $useEnvRules = $this->option('env-rules');
+
+        $failOn = $this->option('fail-on');
+
+        if ($failOn !== null && $this->failOnThreshold() === null) {
+            $this->output->writeln(
+                '<error>Invalid --fail-on value "'.OutputFormatter::escape($failOn).'". Allowed values: '.implode(', ', array_keys(self::FAIL_ON_LEVELS)).'.</error>',
+                OutputInterface::VERBOSITY_NORMAL
+            );
+
+            return 1;
+        }
 
         // Reload the baseline on every run so that file changes are picked up
         $manager->resetBaseline();
@@ -169,10 +191,63 @@ class SafeguardCheckCommand extends Command
             $this->showSummary($passed, $errors, $warnings, $accepted, $expired);
         }
 
-        // En mode CI ou avec --fail-on-error, retourner un code d'erreur si des erreurs/critiques sont détectées
-        // Ne pas échouer pour les warnings seulement
-        if (($ciMode || $this->option('fail-on-error')) && $errors > 0) {
-            return 1;
+        // --fail-on sets the threshold explicitly. Otherwise, --ci and --fail-on-error
+        // fail on errors/critical issues only, and the plain CLI never fails.
+        $threshold = $this->failOnThreshold();
+
+        if ($threshold === null && ($ciMode || $this->option('fail-on-error'))) {
+            $threshold = self::FAIL_ON_LEVELS['error'];
+        }
+
+        return $this->exitCode($results, $threshold);
+    }
+
+    /**
+     * Rank of the --fail-on threshold, or null when the option is not given.
+     */
+    private function failOnThreshold(): ?int
+    {
+        $failOn = $this->option('fail-on');
+
+        if (! is_string($failOn)) {
+            return null;
+        }
+
+        return self::FAIL_ON_LEVELS[mb_strtolower(mb_trim($failOn))] ?? null;
+    }
+
+    /**
+     * Rank of a severity: warnings are below errors, critical issues above them,
+     * and any other severity (error, info, custom) counts as an error.
+     */
+    private function severityRank(string $severity): int
+    {
+        return match ($severity) {
+            'warning' => self::FAIL_ON_LEVELS['warning'],
+            'critical' => self::FAIL_ON_LEVELS['critical'],
+            default => self::FAIL_ON_LEVELS['error'],
+        };
+    }
+
+    /**
+     * 1 when a failed finding not accepted by the baseline reaches the threshold, 0 otherwise.
+     */
+    private function exitCode(Collection $results, ?int $threshold): int
+    {
+        if ($threshold === null) {
+            return 0;
+        }
+
+        foreach ($results as $check) {
+            $result = $check['result'] ?? null;
+
+            if (! $result instanceof SafeguardResult || $result->passed() || AbstractFormatter::isAccepted($check)) {
+                continue;
+            }
+
+            if ($this->severityRank($result->severity()) >= $threshold) {
+                return 1;
+            }
         }
 
         return 0;
@@ -180,7 +255,8 @@ class SafeguardCheckCommand extends Command
 
     /**
      * Render the results with a machine-readable formatter (json, junit, html, sarif).
-     * Exits with 1 when errors/critical issues are found; warnings alone do not fail.
+     * Exits with 1 when errors/critical issues are found (or when the --fail-on
+     * threshold is reached); warnings alone do not fail by default.
      */
     private function outputFormatted(FormatterInterface $formatter, Collection $results): int
     {
@@ -195,7 +271,7 @@ class SafeguardCheckCommand extends Command
         // Raw output: the content must not be interpreted as console style tags
         $this->output->writeln(mb_rtrim($content, "\n"), OutputInterface::OUTPUT_RAW);
 
-        return AbstractFormatter::summarize($results)['errors'] > 0 ? 1 : 0;
+        return $this->exitCode($results, $this->failOnThreshold() ?? self::FAIL_ON_LEVELS['error']);
     }
 
     private function getStatusIcon(bool $passed, string $severity): string
