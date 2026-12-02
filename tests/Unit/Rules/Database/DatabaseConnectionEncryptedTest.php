@@ -108,3 +108,46 @@ it('passes for sqlite connections', function () {
 
     expect($result->passed())->toBeTrue();
 });
+
+it('fails when a mysql or mariadb connection only sets sslmode, which the driver ignores', function (string $driver) {
+    config(['database.connections' => [
+        $driver => ['driver' => $driver, 'host' => 'db.example.com', 'sslmode' => 'require'],
+    ]]);
+
+    $result = $this->rule->check();
+
+    expect($result->passed())->toBeFalse()
+        ->and($result->details()['vulnerable_connections'][0]['reason'])->toContain('"sslmode" is ignored');
+})->with(['mysql', 'mariadb']);
+
+it('passes when a mariadb connection has SSL configured', function () {
+    config(['database.connections' => [
+        'mariadb' => ['driver' => 'mariadb', 'options' => [Mysql::ATTR_SSL_CA => '/path/to/ca.pem']],
+    ]]);
+
+    expect($this->rule->check()->passed())->toBeTrue();
+});
+
+it('fails when a sql server connection only sets TrustServerCertificate', function () {
+    config(['database.connections' => [
+        'sqlsrv' => ['driver' => 'sqlsrv', 'host' => 'db.example.com', 'TrustServerCertificate' => false],
+    ]]);
+
+    expect($this->rule->check()->passed())->toBeFalse();
+});
+
+it('passes when a sql server connection enables encryption', function (mixed $encrypt) {
+    config(['database.connections' => [
+        'sqlsrv' => ['driver' => 'sqlsrv', 'host' => 'db.example.com', 'encrypt' => $encrypt],
+    ]]);
+
+    expect($this->rule->check()->passed())->toBeTrue();
+})->with([true, 'yes', 'Strict', 'mandatory']);
+
+it('fails when a sql server connection disables encryption', function (mixed $encrypt) {
+    config(['database.connections' => [
+        'sqlsrv' => ['driver' => 'sqlsrv', 'host' => 'db.example.com', 'encrypt' => $encrypt],
+    ]]);
+
+    expect($this->rule->check()->passed())->toBeFalse();
+})->with([false, 'no', 'optional']);
