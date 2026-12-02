@@ -75,7 +75,7 @@ class DatabaseConnectionEncrypted extends AbstractSafeguardRule
         $driver = $config['driver'] ?? '';
 
         return match ($driver) {
-            'mysql' => $this->isMysqlSecure($config),
+            'mysql', 'mariadb' => $this->isMysqlSecure($config),
             'pgsql' => $this->isPostgresSecure($config),
             'sqlsrv' => $this->isSqlServerSecure($config),
             'sqlite' => true, // SQLite is file-based, no network encryption needed
@@ -87,14 +87,13 @@ class DatabaseConnectionEncrypted extends AbstractSafeguardRule
     {
         $options = $config['options'] ?? [];
 
-        // Check for SSL options (Pdo\Mysql is only available with the pdo_mysql extension)
-        $hasSslOption = class_exists(Mysql::class) && (
+        // Only the PDO SSL attributes enable TLS: Laravel's MySQL / MariaDB connectors
+        // ignore an "sslmode" key. Pdo\Mysql is only available with the pdo_mysql extension.
+        return class_exists(Mysql::class) && (
             isset($options[Mysql::ATTR_SSL_CA]) ||
             isset($options[Mysql::ATTR_SSL_CERT]) ||
             isset($options[Mysql::ATTR_SSL_KEY])
         );
-
-        return $hasSslOption || ($config['sslmode'] ?? '') === 'require';
     }
 
     private function isPostgresSecure(array $config): bool
@@ -106,8 +105,14 @@ class DatabaseConnectionEncrypted extends AbstractSafeguardRule
 
     private function isSqlServerSecure(array $config): bool
     {
-        return ($config['encrypt'] ?? false) === true ||
-               ($config['TrustServerCertificate'] ?? true) === false;
+        // Laravel's SQL Server connector maps the "encrypt" key to the Encrypt DSN argument
+        $encrypt = $config['encrypt'] ?? false;
+
+        if (is_string($encrypt)) {
+            return in_array(mb_strtolower(mb_trim($encrypt)), ['yes', 'true', '1', 'strict', 'mandatory'], true);
+        }
+
+        return $encrypt === true || $encrypt === 1;
     }
 
     private function getSecurityIssue(array $config): string
@@ -115,9 +120,9 @@ class DatabaseConnectionEncrypted extends AbstractSafeguardRule
         $driver = $config['driver'] ?? 'unknown';
 
         return match ($driver) {
-            'mysql' => 'No SSL options configured (missing sslmode or PDO SSL attributes)',
+            'mysql', 'mariadb' => 'No SSL options configured (missing PDO SSL attributes Pdo\Mysql::ATTR_SSL_CA / ATTR_SSL_CERT / ATTR_SSL_KEY; "sslmode" is ignored by this driver)',
             'pgsql' => 'SSL mode not set to require, verify-ca, or verify-full',
-            'sqlsrv' => 'Encryption not enabled or TrustServerCertificate not properly configured',
+            'sqlsrv' => 'Encryption not enabled (set "encrypt" to "yes", "strict" or true)',
             default => 'Unknown driver or encryption not configured',
         };
     }

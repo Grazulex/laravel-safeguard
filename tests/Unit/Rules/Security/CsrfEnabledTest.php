@@ -53,3 +53,67 @@ it('fails when the web group has no CSRF middleware', function () {
     expect($result->passed())->toBeFalse()
         ->and($result->message())->toContain('CSRF protection is disabled');
 });
+
+final class CsrfMiddlewareExceptingEverythingForTest extends VerifyCsrfToken
+{
+    protected $except = ['*'];
+}
+
+final class CsrfMiddlewareExceptingWebhooksForTest extends VerifyCsrfToken
+{
+    protected $except = ['webhooks/*'];
+}
+
+function csrfBaseMiddleware(): string
+{
+    return class_exists(PreventRequestForgery::class) ? PreventRequestForgery::class : VerifyCsrfToken::class;
+}
+
+function resetCsrfExclusions(): void
+{
+    (new ReflectionProperty(csrfBaseMiddleware(), 'neverVerify'))->setValue(null, []);
+}
+
+it('fails when every URI is excluded from CSRF verification', function (array $except) {
+    Route::middlewareGroup('web', [VerifyCsrfToken::class]);
+    csrfBaseMiddleware()::except($except);
+
+    try {
+        $result = $this->rule->check();
+    } finally {
+        resetCsrfExclusions();
+    }
+
+    expect($result->passed())->toBeFalse()
+        ->and($result->severity())->toBe('error')
+        ->and($result->message())->toContain('disabled for all routes')
+        ->and($result->details()['excluded_uris'])->toBe($except);
+})->with([
+    'wildcard' => [['*']],
+    'leading slash' => [['/*']],
+    'full URL' => [['http*']],
+    'application URL' => [['http://localhost/*']],
+]);
+
+it('fails when the CSRF middleware subclass excludes every URI', function () {
+    Route::middlewareGroup('web', [CsrfMiddlewareExceptingEverythingForTest::class]);
+
+    $result = $this->rule->check();
+
+    expect($result->passed())->toBeFalse()
+        ->and($result->details()['excluded_uris'])->toBe(['*']);
+});
+
+it('passes and lists the excluded URIs when only some URIs are excluded', function () {
+    Route::middlewareGroup('web', [CsrfMiddlewareExceptingWebhooksForTest::class]);
+    csrfBaseMiddleware()::except(['stripe/*', '/']);
+
+    try {
+        $result = $this->rule->check();
+    } finally {
+        resetCsrfExclusions();
+    }
+
+    expect($result->passed())->toBeTrue()
+        ->and($result->details()['excluded_uris'])->toEqualCanonicalizing(['webhooks/*', 'stripe/*', '/']);
+});

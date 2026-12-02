@@ -11,6 +11,11 @@ use Illuminate\Support\Str;
 
 class NoSecretsInCode extends AbstractSafeguardRule
 {
+    /**
+     * Replacement of the secret values in the reported lines.
+     */
+    public const REDACTED = '[REDACTED]';
+
     public function id(): string
     {
         return 'no-secrets-in-code';
@@ -26,12 +31,18 @@ class NoSecretsInCode extends AbstractSafeguardRule
         $scanPaths = config('safeguard.scan_paths', []);
         $secretPatterns = config('safeguard.secret_patterns', []);
         $foundSecrets = [];
+        $scannedPaths = [];
 
         foreach ($scanPaths as $path) {
+            // Relative paths are relative to the project root, not to the current directory
+            $path = $this->resolvePath((string) $path);
+
             // Skip directories that don't exist
             if (! is_dir($path)) {
                 continue;
             }
+
+            $scannedPaths[] = $path;
 
             $files = File::allFiles($path);
 
@@ -73,6 +84,16 @@ class NoSecretsInCode extends AbstractSafeguardRule
             );
         }
 
+        if ($scanPaths !== [] && $scannedPaths === []) {
+            return SafeguardResult::warning(
+                'None of the configured scan paths exist: no file was scanned for secrets',
+                [
+                    'scan_paths' => $scanPaths,
+                    'recommendation' => 'Check safeguard.scan_paths (relative paths are resolved from the project root)',
+                ]
+            );
+        }
+
         return SafeguardResult::pass(
             'No hardcoded secrets detected in codebase',
             [
@@ -102,17 +123,68 @@ class NoSecretsInCode extends AbstractSafeguardRule
         }
 
         foreach ($patterns as $pattern) {
-            // Look for variable assignments with quoted strings
-            $regex = '/(\$?'.preg_quote($pattern, '/').')\s*=\s*[\'"][^\'"\\s]+[\'\"]/i';
+            if (! is_string($pattern) || mb_trim($pattern) === '') {
+                continue;
+            }
 
-            if (preg_match($regex, $line)) {
+            if (preg_match($this->secretRegex($pattern), $line) === 1) {
                 return [
                     'pattern' => $pattern,
-                    'content' => $line,
+                    'content' => $this->redact($line, $patterns),
                 ];
             }
         }
 
         return [];
+    }
+
+    /**
+     * Regex matching a quoted literal assigned to a name that matches the pattern
+     * (`$name = '...'`, `const NAME = '...'`).
+     *
+     * In a pattern, `*` stands for any identifier characters (`*_KEY` matches
+     * `STRIPE_KEY`, `$aws_secret_key`...). Matching is case-insensitive.
+     */
+    private function secretRegex(string $pattern): string
+    {
+        $name = implode('[A-Za-z0-9_]*', array_map(
+            fn (string $part): string => preg_quote($part, '/'),
+            explode('*', mb_trim($pattern))
+        ));
+
+        return '/(\$?'.$name.'\s*=\s*)([\'"])([^\'"\s]+)([\'"])/i';
+    }
+
+    /**
+     * Mask the secret values of a line: the finding locates the secret, the
+     * reports (CLI, JSON, HTML, JUnit, SARIF, CI logs) must not copy it.
+     */
+    private function redact(string $line, array $patterns): string
+    {
+        foreach ($patterns as $pattern) {
+            if (! is_string($pattern) || mb_trim($pattern) === '') {
+                continue;
+            }
+
+            $line = preg_replace_callback(
+                $this->secretRegex($pattern),
+                fn (array $match): string => $match[1].$match[2].self::REDACTED.$match[4],
+                $line
+            ) ?? '';
+        }
+
+        return $line;
+    }
+
+    /**
+     * Resolve a scan path: relative paths are relative to the project root.
+     */
+    private function resolvePath(string $path): string
+    {
+        if (str_starts_with($path, '/') || str_starts_with($path, '\\') || preg_match('#^[A-Za-z]:[/\\\\]#', $path) === 1) {
+            return $path;
+        }
+
+        return base_path($path);
     }
 }

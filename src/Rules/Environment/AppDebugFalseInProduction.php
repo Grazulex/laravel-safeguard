@@ -24,7 +24,7 @@ class AppDebugFalseInProduction extends AbstractSafeguardRule
         $currentEnv = app()->environment();
         $debugEnabled = config('app.debug', false);
 
-        if ($currentEnv === 'production' && $debugEnabled) {
+        if ($debugEnabled && in_array($currentEnv, ['production', 'prod'], true)) {
             return SafeguardResult::critical(
                 'APP_DEBUG is enabled in production environment',
                 [
@@ -35,7 +35,7 @@ class AppDebugFalseInProduction extends AbstractSafeguardRule
             );
         }
 
-        if ($debugEnabled && in_array($currentEnv, ['staging', 'prod'])) {
+        if ($debugEnabled && $currentEnv === 'staging') {
             return SafeguardResult::warning(
                 "APP_DEBUG is enabled in {$currentEnv} environment",
                 [

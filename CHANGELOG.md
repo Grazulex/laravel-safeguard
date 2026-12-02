@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.12.0] - 2026-12-02
+
+### Security
+
+- `no-secrets-in-code`: `*` in patterns stands for identifier characters (the shipped patterns matched nothing before), scan paths are resolved from the project root, a warning is raised when no configured path exists, and secret values are redacted in reports. See [GHSA-8wp4-qpww-9jpc](https://github.com/Grazulex/laravel-safeguard/security/advisories/GHSA-8wp4-qpww-9jpc).
+- `csrf-enabled` fails when an exclusion matches every route and lists partial exclusions in `excluded_uris`.
+- `database-connection-encrypted` only accepts settings the drivers actually apply (`sslmode` alone for MySQL and `TrustServerCertificate` alone for SQL Server are reported); `mariadb` is checked like MySQL.
+- `composer-package-security` warns (`advisory_scan_skipped`) when the advisory scan could not run.
+- `app-debug-false-in-production` treats the `prod` environment like `production`.
+
+### Upgrade notes
+
+- Expect new `no-secrets-in-code` findings now that the default patterns are active (review `API_*` / `AWS_*` false positives).
+
 ## [v1.7.0] - 2026-11-11
 
 ### Changed
