@@ -54,6 +54,16 @@ class ComposerPackageSecurity extends AbstractSafeguardRule
         // Check for security vulnerabilities
         $advisoryScan = $this->checkSecurityAdvisories($packages, $issues, $recommendations, $packageAudit);
 
+        // A scan that did not run must not let the rule report the packages as secure
+        if ($advisoryScan !== 'completed') {
+            $issues[] = [
+                'type' => 'advisory_scan_skipped',
+                'severity' => 'warning',
+                'message' => "Known security advisories were not checked: advisory scan {$advisoryScan}",
+                'risk' => 'Vulnerable packages may be installed without being reported',
+            ];
+        }
+
         // Check for outdated packages
         $this->checkOutdatedPackages($packages, $issues, $recommendations, $packageAudit);
 

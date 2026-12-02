@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Grazulex\LaravelSafeguard\Rules\Security\ComposerPackageSecurity;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
 
 beforeEach(function () {
@@ -300,4 +301,61 @@ it('maps advisories from a completed audit into the package audit', function () 
         ->and($packageAudit['symfony/http-kernel']['vulnerabilities'][0]['affected_versions'])->toBe('>=4.3.0,<4.4.0|>=4.4.0,<4.4.13|>=5.0.0,<5.1.0|>=5.1.0,<5.1.5')
         ->and($packageAudit['symfony/http-kernel']['vulnerabilities'][0])->not->toHaveKey('fixed_in')
         ->and($packageAudit)->not->toHaveKey('advisory_scan');
+});
+
+it('does not pass when the advisory scan could not run', function (bool $composerAvailable, string $status) {
+    Process::fake($composerAvailable ? [
+        'composer --version*' => Process::result(exitCode: 0, output: 'Composer version 2.11.1'),
+        'composer audit*' => Process::result(exitCode: 1, output: 'not json'),
+    ] : [
+        'composer --version*' => Process::result(exitCode: 127),
+    ]);
+
+    $lock = base_path('composer.lock');
+    $existing = File::exists($lock) ? File::get($lock) : null;
+
+    File::put($lock, json_encode([
+        'packages' => [['name' => 'acme/recent', 'version' => '1.0.0', 'time' => now()->subMonth()->toIso8601String()]],
+        'packages-dev' => [],
+    ]));
+
+    try {
+        $result = (new ComposerPackageSecurity())->check();
+    } finally {
+        $existing === null ? File::delete($lock) : File::put($lock, $existing);
+    }
+
+    $issue = collect($result->details()['issues'])->firstWhere('type', 'advisory_scan_skipped');
+
+    expect($result->passed())->toBeFalse()
+        ->and($result->severity())->toBe('warning')
+        ->and($result->details()['advisory_scan'])->toBe($status)
+        ->and($issue['message'])->toContain($status);
+})->with([
+    'composer missing' => [false, 'skipped (composer not available)'],
+    'audit failed' => [true, 'skipped (composer audit could not run)'],
+]);
+
+it('passes when the advisory scan completed without findings', function () {
+    Process::fake([
+        'composer --version*' => Process::result(exitCode: 0, output: 'Composer version 2.11.1'),
+        'composer audit*' => Process::result(exitCode: 0, output: '{"advisories":[],"abandoned":[]}'),
+    ]);
+
+    $lock = base_path('composer.lock');
+    $existing = File::exists($lock) ? File::get($lock) : null;
+
+    File::put($lock, json_encode([
+        'packages' => [['name' => 'acme/recent', 'version' => '1.0.0', 'time' => now()->subMonth()->toIso8601String()]],
+        'packages-dev' => [],
+    ]));
+
+    try {
+        $result = (new ComposerPackageSecurity())->check();
+    } finally {
+        $existing === null ? File::delete($lock) : File::put($lock, $existing);
+    }
+
+    expect($result->passed())->toBeTrue()
+        ->and($result->details()['advisory_scan'])->toBe('completed');
 });
