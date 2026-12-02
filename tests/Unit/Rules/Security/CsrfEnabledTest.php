@@ -69,6 +69,11 @@ function csrfBaseMiddleware(): string
     return class_exists(PreventRequestForgery::class) ? PreventRequestForgery::class : VerifyCsrfToken::class;
 }
 
+function resetCsrfExclusions(): void
+{
+    (new ReflectionProperty(csrfBaseMiddleware(), 'neverVerify'))->setValue(null, []);
+}
+
 it('fails when every URI is excluded from CSRF verification', function (array $except) {
     Route::middlewareGroup('web', [VerifyCsrfToken::class]);
     csrfBaseMiddleware()::except($except);
@@ -76,7 +81,7 @@ it('fails when every URI is excluded from CSRF verification', function (array $e
     try {
         $result = $this->rule->check();
     } finally {
-        csrfBaseMiddleware()::flushState();
+        resetCsrfExclusions();
     }
 
     expect($result->passed())->toBeFalse()
@@ -106,7 +111,7 @@ it('passes and lists the excluded URIs when only some URIs are excluded', functi
     try {
         $result = $this->rule->check();
     } finally {
-        csrfBaseMiddleware()::flushState();
+        resetCsrfExclusions();
     }
 
     expect($result->passed())->toBeTrue()
