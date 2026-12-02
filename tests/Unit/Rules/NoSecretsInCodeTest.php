@@ -77,3 +77,69 @@ it('applies to all environments', function () {
 it('returns correct severity', function () {
     expect($this->rule->severity())->toBe('critical');
 });
+
+it('detects hardcoded secrets with the default wildcard patterns', function (string $code) {
+    $defaults = require dirname(__DIR__, 3).'/src/Config/safeguard.php';
+
+    File::put($this->testDir.'/secret.php', "<?php\n{$code}\n");
+
+    config(['safeguard.scan_paths' => [$this->testDir]]);
+    config(['safeguard.secret_patterns' => $defaults['secret_patterns']]);
+
+    $result = $this->rule->check();
+
+    expect($result->passed())->toBeFalse()
+        ->and($result->details()['findings'])->toHaveCount(1);
+})->with([
+    'suffix pattern' => ['$STRIPE_SECRET = \'sk_live_51HqLyjWDarjtT1zdp7dc\';'],
+    'lowercase variable' => ['$aws_secret_access_key = "wJalrXUtnFEMIK7MDENGbPxRfiCY";'],
+    'class constant' => ['const API_TOKEN = \'ghp_0123456789abcdefghijklmnop\';'],
+    'prefix pattern' => ['$mailgun_domain_key = \'key-3ax6xnjp29jd6fds4gc373sg\';'],
+]);
+
+it('treats * in a pattern as identifier characters, not as a literal asterisk', function () {
+    File::put($this->testDir.'/clean.php', "<?php\n\$app_name = 'Laravel';\n\$keys = ['a'];\n");
+
+    config(['safeguard.scan_paths' => [$this->testDir]]);
+    config(['safeguard.secret_patterns' => ['*_KEY', '*_SECRET']]);
+
+    expect($this->rule->check()->passed())->toBeTrue();
+});
+
+it('does not flag the default Laravel application skeleton', function () {
+    $defaults = require dirname(__DIR__, 3).'/src/Config/safeguard.php';
+
+    config(['safeguard.scan_paths' => $defaults['scan_paths']]);
+    config(['safeguard.secret_patterns' => $defaults['secret_patterns']]);
+
+    expect($this->rule->check()->passed())->toBeTrue();
+});
+
+it('resolves relative scan paths from the project root, whatever the current directory', function () {
+    File::put($this->testDir.'/secret.php', "<?php\n\$db_password = 'hunter2hunter2';\n");
+
+    config(['safeguard.scan_paths' => ['test-files/']]);
+    config(['safeguard.secret_patterns' => ['*_PASSWORD']]);
+
+    $cwd = getcwd();
+    chdir(sys_get_temp_dir());
+
+    try {
+        $result = $this->rule->check();
+    } finally {
+        chdir($cwd);
+    }
+
+    expect($result->passed())->toBeFalse();
+});
+
+it('warns when none of the configured scan paths exist', function () {
+    config(['safeguard.scan_paths' => ['does-not-exist/', base_path('missing-too')]]);
+    config(['safeguard.secret_patterns' => ['*_KEY']]);
+
+    $result = $this->rule->check();
+
+    expect($result->passed())->toBeFalse()
+        ->and($result->severity())->toBe('warning')
+        ->and($result->message())->toContain('no file was scanned');
+});
