@@ -11,6 +11,11 @@ use Illuminate\Support\Str;
 
 class NoSecretsInCode extends AbstractSafeguardRule
 {
+    /**
+     * Replacement of the secret values in the reported lines.
+     */
+    public const REDACTED = '[REDACTED]';
+
     public function id(): string
     {
         return 'no-secrets-in-code';
@@ -125,7 +130,7 @@ class NoSecretsInCode extends AbstractSafeguardRule
             if (preg_match($this->secretRegex($pattern), $line) === 1) {
                 return [
                     'pattern' => $pattern,
-                    'content' => $line,
+                    'content' => $this->redact($line, $patterns),
                 ];
             }
         }
@@ -147,7 +152,28 @@ class NoSecretsInCode extends AbstractSafeguardRule
             explode('*', mb_trim($pattern))
         ));
 
-        return '/(\$?'.$name.')\s*=\s*[\'"][^\'"\s]+[\'"]/i';
+        return '/(\$?'.$name.'\s*=\s*)([\'"])([^\'"\s]+)([\'"])/i';
+    }
+
+    /**
+     * Mask the secret values of a line: the finding locates the secret, the
+     * reports (CLI, JSON, HTML, JUnit, SARIF, CI logs) must not copy it.
+     */
+    private function redact(string $line, array $patterns): string
+    {
+        foreach ($patterns as $pattern) {
+            if (! is_string($pattern) || mb_trim($pattern) === '') {
+                continue;
+            }
+
+            $line = preg_replace_callback(
+                $this->secretRegex($pattern),
+                fn (array $match): string => $match[1].$match[2].self::REDACTED.$match[4],
+                $line
+            ) ?? '';
+        }
+
+        return $line;
     }
 
     /**

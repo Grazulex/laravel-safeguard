@@ -143,3 +143,19 @@ it('warns when none of the configured scan paths exist', function () {
         ->and($result->severity())->toBe('warning')
         ->and($result->message())->toContain('no file was scanned');
 });
+
+it('does not copy the secret value into the findings', function () {
+    File::put($this->testDir.'/secret.php', "<?php\n\$stripe_secret = 'sk_live_51HqLyjWDarjtT1zdp7dc'; \$db_password = \"hunter2hunter2\";\n");
+
+    config(['safeguard.scan_paths' => [$this->testDir]]);
+    config(['safeguard.secret_patterns' => ['*_SECRET', '*_PASSWORD']]);
+
+    $result = $this->rule->check();
+    $finding = $result->details()['findings'][0];
+
+    expect($result->passed())->toBeFalse()
+        ->and($finding['line'])->toBe(2)
+        ->and($finding['content'])->toBe('$stripe_secret = \'[REDACTED]\'; $db_password = "[REDACTED]";')
+        ->and(json_encode($result->details()))->not->toContain('sk_live_51HqLyjWDarjtT1zdp7dc')
+        ->not->toContain('hunter2hunter2');
+});
