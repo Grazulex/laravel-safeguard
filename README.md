@@ -360,9 +360,9 @@ public function test_rate_limiting()
 
 ## 🔧 Requirements
 
-- PHP: ^8.4 (8.4 or 8.5)
-- Laravel: ^12.0 | ^13.0
-- Carbon: ^3.10
+- PHP: ^8.4 (8.4, 8.5 or 8.6; PHP 8.6 requires Laravel 13)
+- Laravel: ^12.19 | ^13.0
+- Carbon: ^3.17
 
 ## 🚀 Performance
 

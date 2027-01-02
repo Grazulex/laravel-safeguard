@@ -13,7 +13,7 @@
         "secure",
         "audit",
         "hardening",
-        "php8.3",
+        "php8.4",
         "laravel12",
         "laravel13",
         "cli",
